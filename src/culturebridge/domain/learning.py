@@ -61,8 +61,26 @@ class LearningIntentSignal(BaseModel):
         return self
 
 
+class GeneratedCourse(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    objective: str = Field(min_length=1, max_length=200)
+    minutes: int = Field(ge=5, le=120)
+    activities: list[str] = Field(min_length=3, max_length=5)
+    reflection: str = Field(min_length=1, max_length=200)
+
+    @field_validator("activities")
+    @classmethod
+    def check_activities(cls, values):
+        steps = [value.strip() for value in values]
+        if any(not step or len(step) > 180 for step in steps) or len(set(steps)) != len(steps):
+            raise ValueError("코스에는 서로 다른 구체적인 활동이 필요해요.")
+        return steps
+
+
 class LearningDecision(BaseModel):
+    course: GeneratedCourse | None = None
     action: Literal[
+        "course",
         "ask",
         "search",
         "search_world",
@@ -102,6 +120,12 @@ class LearningDecision(BaseModel):
     assessment: Literal["none", "tentative_support", "possible_misconception", "unclear"] = "none"
     assessment_quote: str = Field(default="", max_length=700)
     intent_signals: list[LearningIntentSignal] = Field(default_factory=list, max_length=2)
+
+    @model_validator(mode="after")
+    def require_course(self):
+        if self.action == "course" and self.course is None:
+            raise ValueError("코스 정보가 비어 있어요.")
+        return self
 
     @field_validator("intent_signals", mode="before")
     @classmethod

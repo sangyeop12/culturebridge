@@ -60,7 +60,16 @@ def planning_tools(conversation):
     }.items():
         if condition:
             enabled[name] = TOOLS[name]
-    actions = list(enabled) + ["ask", "references", "explain", "check", "review", "stop", "finish"]
+    actions = list(enabled) + [
+        "course",
+        "ask",
+        "references",
+        "explain",
+        "check",
+        "review",
+        "stop",
+        "finish",
+    ]
     schema = create_model(
         "AvailableLearningDecision",
         __base__=LearningDecision,

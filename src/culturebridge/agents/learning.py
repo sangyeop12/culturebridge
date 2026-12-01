@@ -14,7 +14,7 @@ from google.genai import types
 from langgraph.graph import END, START, StateGraph
 
 from culturebridge.config import get_settings
-from culturebridge.domain.learning import ConversationMessage, LearningDecision
+from culturebridge.domain.learning import ConversationMessage, GeneratedCourse, LearningDecision
 from culturebridge.services.adaptive_learning_service import activity_question, teaching_route
 from culturebridge.services.conversation_source_policy import (
     conversation_ai_allowed,
@@ -223,7 +223,16 @@ def _model_decision(state):
                     "forget_goal을 사용할 수 있다. 현재 주제 변경이 곧 장기 관심의 부정은 아니다. "
                     "dialogue_inferred_intent는 잠정 단서이며 직접 지정한 설정이나 현재 질문보다 "
                     "우선하지 않는다. 반복 질문도 숙달이나 확정적인 성향이 아니다. "
-                    "고정 코스 중 하나로 제한하지 않는다. "
+                    "사용자가 학습 코스·커리큘럼·단계별 학습 경로를 부탁하거나 계획을 수정하면 "
+                    "action=course를 선택한다. 주제를 전혀 알 수 없으면 ask로 관심 주제를 묻고 "
+                    "다음 답에서 코스를 완성한다. course에는 대화 주제에 맞춘 한국어 title, "
+                    "objective, 예상 소요 시간 minutes, 순서대로 할 활동 3~5개 activities, "
+                    "마무리 질문 reflection을 쓴다. 수준은 level에 담는다. 활동 문장에는 대상과 "
+                    "할 일을 명시하고 미확인 역사 사실을 단정하지 않는다. 공식 자료 읽기, 비교, "
+                    "확인·복습 중 목표에 맞는 활동을 고른다. 기존 코스 목록에 제한하지 않는다. "
+                    "이미 제안한 코스의 활동을 시작하면 새 코스를 만들지 말고 해당 학습 도구를 "
+                    "실행한다. 일반 질문에는 course를 비워 둔다. "
+
                     "목표를 해결할 plan을 search/read/explain/compare/quiz/review 중 필요한 "
                     "단계만 골라 제안하고, 도구 관찰 결과를 보고 순서나 도구를 다시 선택한다. "
                     "도구 결과의 empty/insufficient/error이면 다른 검색어·후보·자료를 선택하거나 "
@@ -243,6 +252,11 @@ def _model_decision(state):
                     "comparison_scope는 사용자가 정한 비교 범위다. discover/compare의 "
                     "comparison_scope는 이 값을 유지하고 AI가 임의로 바꾸지 않는다. "
                     "quiz는 learning_artifacts의 목표 근거가 충분한 comparison_id로 실행한다. "
+                    "퀴즈 생성 요청에 쓸 비교가 아직 없다면 이 대화의 코스 목표와 활동, 또는 현재 "
+                    "질문의 대상을 확인한다. 대상이 분명하면 먼저 공식 자료를 검색해 읽고, "
+                    "비교 자료를 확보한 뒤 quiz를 실행한다. 대상이 모호할 때만 ask로 확인한다. "
+                    "코스와 퀴즈를 함께 요청하면 코스를 먼저 제안하고, 코스의 퀴즈 요청이 오면 "
+                    "퀴즈를 준비한다. 코스의 퀴즈 요청에는 새 코스를 제안하지 않는다. "
                     "퀴즈 정답을 대신 선택하지 않고 학습자의 제출을 기다린다. 제출 결과를 보고 "
                     "오답 근거가 필요하면 review_quiz, 충분하면 다른 개념·심화·정리를 선택한다. "
                     "review_quiz 이후 sources의 복습 근거로 explain/check/review를 선택한다. "
@@ -274,7 +288,34 @@ def _model_decision(state):
                 ),
             ),
         )
-    payload = json.loads(response.text or "")
+        payload = json.loads(response.text or "")
+        if payload.get("action") == "course" and not payload.get("course"):
+            if state["deadline"] - time.monotonic() < 10:
+                raise ValueError("planner_time_budget")
+            draft = client.models.generate_content(
+                model=settings.gemini_model,
+                contents=json.dumps(
+                    {
+                        "request": context["message"],
+                        "history": context["history"],
+                        "goal": payload.get("objective") or payload.get("goal"),
+                        "level": payload.get("level", "beginner"),
+                    },
+                    ensure_ascii=False,
+                ),
+                config=types.GenerateContentConfig(
+                    response_schema=GeneratedCourse,
+                    response_mime_type="application/json",
+                    max_output_tokens=1000,
+                    thinking_config=interactive_thinking(settings.gemini_model),
+                    system_instruction=(
+                        "대화자의 요청에 맞는 한국어 역사 학습 코스를 설계한다. 제목과 목표, "
+                        "예상 소요 시간, 순서대로 수행할 활동 3~5개, 마무리 질문을 작성한다. "
+                        "활동마다 대상과 할 일을 적고, 미확인 역사 사실이나 URL을 만들지 않는다."
+                    ),
+                ),
+            )
+            payload["course"] = GeneratedCourse.model_validate_json(draft.text or "").model_dump()
     for field in ("source_id", "target_id", "comparison_id"):
         if payload.get(field) in ("", None):
             payload[field] = NO_TARGET
@@ -902,7 +943,18 @@ def respond(state):
     teaching = {}
     output = decision.question or "어떤 점을 더 알아보고 싶나요?"
     source = next((s for s in conversation.sources if s["id"] == decision.source_id), None)
-    if decision.action == "references":
+    if decision.action == "course":
+        course = decision.course
+        level = {"beginner": "초급", "intermediate": "중급", "advanced": "고급"}[decision.level]
+        decision = decision.model_copy(update={"objective": course.objective})
+        activities = "\n".join(f"{i}. {step}" for i, step in enumerate(course.activities, 1))
+        output = (
+            f"{course.title} · {level} · 약 {course.minutes}분\n\n학습 목표: {course.objective}"
+            f"\n\n{activities}\n\n마무리 질문: {course.reflection}"
+        )
+        teaching = {"method": "generated_course", "level": level, "course": course.model_dump()}
+        conversation.pending_request = ""
+    elif decision.action == "references":
         from culturebridge.services.learning_reference_service import HISTORY_REFERENCES
 
         output = (

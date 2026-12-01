@@ -28,6 +28,8 @@ def test_entry_has_one_prompt_and_does_not_create_a_conversation(route):
         prompts = [e for e in page.elements.values() if isinstance(e, Textarea)]
         assert len(prompts) == 1
         assert prompts[0]._props["label"] == "어떤 이야기가 궁금한가요?"
+        labels = {element._props.get("label") for element in page.elements.values()}
+        assert {"학습 코스 만들기", "퀴즈 만들기"} <= labels
         assert len([e for e in page.elements.values() if "cb-thread-list" in e._classes]) == 1
         assert not any(e._props.get("label") == "문화유산 검색" for e in page.elements.values())
         assert client.get("/api/learning/conversations").json() == []
