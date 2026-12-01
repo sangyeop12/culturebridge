@@ -41,6 +41,15 @@ def learning_entry(worker):
         with ui.row().classes("cb-prompt-examples gap-2").props('aria-label="질문 예시"'):
             for label, question in (
                 ("역사 입문", "역사를 처음 배우는데 어디부터 시작하면 좋을까요?"),
+                (
+                    "학습 코스 만들기",
+                    "처음 배우는 사람을 위한 다보탑 비교 학습 코스를 만들어 주세요.",
+                ),
+                (
+                    "퀴즈 만들기",
+                    "다보탑과 해외의 탑을 공식 자료로 비교하고, "
+                    "그 근거로 퀴즈 5문항을 만들어 주세요.",
+                ),
                 ("문화유산 비교", "다보탑과 다른 나라의 탑은 무엇이 다른가요?"),
                 ("인물·사건 탐구", "세종대왕에 관한 공식 자료를 찾아주세요."),
             ):
@@ -147,11 +156,11 @@ def learning_chat(worker, conversation_id=""):
     send_button = None
     quiz_controls = []
 
-    async def submit(control="message", source_id="", answers=None):
+    async def submit(control="message", source_id="", answers=None, course_activity=None):
         nonlocal state, pending, busy
         if busy:
             return
-        text = control_text(control, prompt.value or "")
+        text = course_activity or control_text(control, prompt.value or "")
         if control in {"message", "correct"} and not text:
             ui.notify("내용을 입력해 주세요.", color="warning")
             return
@@ -178,7 +187,7 @@ def learning_chat(worker, conversation_id=""):
         thinking.set_visibility(True)
         try:
             state = await worker(send_learning_turn, state.id, pending[1])
-            if control in {"message", "correct", "change_topic"}:
+            if course_activity is None and control in {"message", "correct", "change_topic"}:
                 prompt.set_value("")
             pending = None
             render()
@@ -242,7 +251,7 @@ def learning_chat(worker, conversation_id=""):
                 ).props("role=status")
             if state.status == "paused":
                 ui.label("잠시 멈춘 대화예요. ‘이어서 학습’을 누르면 다시 시작해요.")
-            for message in state.messages:
+            for message_index, message in enumerate(state.messages):
                 with ui.card().classes(
                     "cb-card cb-message w-full "
                     + ("cb-message-user" if message.role == "user" else "cb-message-assistant")
@@ -265,7 +274,46 @@ def learning_chat(worker, conversation_id=""):
                             if message.teaching.get("failure_kind")
                             else "공식 자료에서 확인한 내용이에요."
                         ).classes("cb-muted text-xs")
-                    ui.label(message_body(message, preferences)).classes("cb-message-body")
+                    if method == "generated_course" and message.teaching.get("course"):
+                        course = message.teaching["course"]
+                        ui.label(course["title"]).classes("cb-title text-xl")
+                        ui.label(f"{message.teaching['level']} · 약 {course['minutes']}분").classes(
+                            "cb-muted"
+                        )
+                        ui.label(course["objective"])
+                        for index, step in enumerate(course["activities"], 1):
+                            ui.label(f"{index}. {step}")
+                            if message_index >= state.topic_start and state.status != "paused":
+                                instruction = (
+                                    f"{course['title']} 코스의 {index}단계 활동을 진행해 주세요. "
+                                    f"수준은 {message.teaching['level']}입니다. {step}"
+                                )
+                                button = ui.button(
+                                    f"{index}단계 학습하기",
+                                    on_click=lambda _, text=instruction: submit(
+                                        course_activity=text
+                                    ),
+                                ).props("outline no-caps")
+                                quiz_controls.append(button)
+                        ui.label("마무리 질문 · " + course["reflection"]).classes("cb-muted")
+                        if message_index >= state.topic_start and state.status != "paused":
+                            quiz_request = (
+                                f"‘{course['title']}’ 코스의 확인 퀴즈 5문항을 만들어 주세요. "
+                                f"수준은 {message.teaching['level']}입니다. "
+                                f"학습 목표는 다음과 같아요. {course['objective']} "
+                                "이 목표에 맞는 공식 자료를 근거로 사용해 주세요."
+                            )
+                            quiz_controls.append(
+                                ui.button(
+                                    "이 코스 퀴즈 만들기",
+                                    on_click=lambda _, text=quiz_request: submit(
+                                        course_activity=text
+                                    ),
+                                    icon="quiz",
+                                ).props("outline no-caps")
+                            )
+                    else:
+                        ui.label(message_body(message, preferences)).classes("cb-message-body")
                     glossary = explanation_glossary(message)
                     if glossary:
                         with ui.expansion("어려운 말 풀이"):
@@ -300,6 +348,43 @@ def learning_chat(worker, conversation_id=""):
                             suggestion["url"],
                             new_tab=suggestion["url"].startswith(("https://", "http://")),
                         )
+                    if (
+                        message_index == len(state.messages) - 1
+                        and message_index >= state.topic_start
+                        and state.status != "paused"
+                        and message.role == "assistant"
+                        and message.kind == "dialogue"
+                        and message.citations
+                    ):
+                        subject = message.citations[0]["title"][:160]
+                        actions = [
+                            (
+                                "학습 코스 만들기",
+                                "auto_stories",
+                                f"‘{subject}’을 주제로 학습 코스를 만들어 주세요.",
+                            )
+                        ]
+                        if not state.active_quiz or state.active_quiz.get("submitted"):
+                            actions.insert(
+                                0,
+                                (
+                                    "퀴즈 풀기",
+                                    "quiz",
+                                    f"‘{subject}’에 대해 방금 배운 내용을 확인할 퀴즈를 "
+                                    "공식 자료를 근거로 5문항 만들어 주세요.",
+                                ),
+                            )
+                        with ui.row().classes("w-full gap-2").props('aria-label="이어서 학습"'):
+                            for label, icon, request in actions:
+                                quiz_controls.append(
+                                    ui.button(
+                                        label,
+                                        icon=icon,
+                                        on_click=lambda _, text=request: submit(
+                                            course_activity=text
+                                        ),
+                                    ).props("outline no-caps")
+                                )
             if (
                 state.active_quiz
                 and not state.active_quiz.get("submitted")

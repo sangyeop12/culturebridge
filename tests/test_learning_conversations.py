@@ -7,7 +7,12 @@ from fastapi.testclient import TestClient
 from culturebridge.agents import learning
 from culturebridge.config import get_settings
 from culturebridge.database import initialize_database, transaction
-from culturebridge.domain.learning import LearningDecision, LearningTurn
+from culturebridge.domain.learning import (
+    ConversationMessage,
+    LearningConversation,
+    LearningDecision,
+    LearningTurn,
+)
 from culturebridge.domain.official_models import (
     OfficialDocument,
     OfficialHeritageItem,
@@ -109,6 +114,32 @@ def test_free_start_and_reconnection_without_pair_or_level(isolated):
         assert client.get(f"/api/learning/conversations/{state['id']}").json() == data
         assert client.get("/").status_code == 200
         assert client.get(f"/learn?conversation_id={state['id']}").status_code == 200
+
+
+def test_latest_source_answer_offers_course_and_quiz_actions(isolated):
+    with TestClient(app) as client:
+        state = LearningConversation.model_validate(
+            client.post("/api/learning/conversations").json()
+        )
+        state.messages.append(
+            ConversationMessage(
+                role="assistant",
+                text="다보탑을 살펴볼게요.",
+                citations=[
+                    {"source_id": IDENTITY, "title": "다보탑", "url": "/sources", "quote": QUOTE}
+                ],
+                suggestions=[{"label": "공식 설명 더 읽기", "url": "/sources"}],
+            )
+        )
+        with transaction() as connection:
+            connection.execute(
+                "UPDATE learning_conversations SET state_json=? WHERE id=?",
+                (state.model_dump_json(), str(state.id)),
+            )
+        page = client.get(f"/learn?conversation_id={state.id}")
+        assert page.status_code == 200
+        assert "퀴즈 풀기" in page.text and "학습 코스 만들기" in page.text
+        assert page.text.index("공식 설명 더 읽기") < page.text.index("퀴즈 풀기")
 
 
 def test_private_ownership_even_when_not_in_public_mode(isolated):
@@ -379,3 +410,26 @@ def test_api_validation_and_interrupt_ownership(isolated):
         assert a.post(path + "/turns", json=payload).status_code == 200
         payload["request_id"] = str(uuid4())
         assert a.post(path + "/turns", json=payload).status_code == 409
+
+
+def test_generated_course_survives_reload_and_activity_turn(isolated, monkeypatch):
+    course = {
+        "title": "탑의 재료 읽기",
+        "objective": "두 탑의 재료를 원문에서 찾아 비교해요.",
+        "minutes": 20,
+        "activities": ["다보탑 원문 찾기", "두 탑의 재료 표현 비교하기", "근거를 들어 정리하기"],
+        "reflection": "각 재료를 확인한 근거는 무엇인가요?",
+    }
+    script(
+        monkeypatch,
+        [
+            LearningDecision(action="course", course=course, level="intermediate"),
+            LearningDecision(action="ask", question="찾은 원문에서 무엇을 확인하고 싶나요?"),
+        ],
+    )
+    state = turn(create_conversation(), "탑의 재료로 중급 코스를 만들어 주세요")
+    message = get_conversation(state.id).messages[-1]
+    assert message.teaching == {"method": "generated_course", "level": "중급", "course": course}
+    assert course["reflection"] in message.text
+    continued = turn(state, course["activities"][0] + " 활동을 시작해 주세요")
+    assert continued.messages[-3].teaching["course"] == course

@@ -36,7 +36,11 @@ from culturebridge.ui.navigation import PRIMARY, section_for
 )
 def test_all_screen_families_share_navigation(path, section):
     assert section_for(path) == section
-    assert len(PRIMARY) == 4  # The brand already links home; avoid a duplicate menu item.
+    assert [route for _, route, _ in PRIMARY] == [
+        "/learn",
+        "/library",
+        "/learning-history",
+    ]  # The brand already links home; avoid a duplicate menu item.
 
 
 def test_museum_illustration_is_local_and_labelled():

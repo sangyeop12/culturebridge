@@ -20,7 +20,6 @@ THREAD_PAGE_SIZE = 20
 PRIMARY = (
     ("새 대화", "/learn", "conversation"),
     ("자료 찾기", "/library", "heritage"),
-    ("학습 코스", "/courses", "courses"),
     ("나의 학습", "/learning-history", "history"),
 )
 
@@ -46,7 +45,6 @@ def primary_navigation(path):
     icons = {
         "conversation": "edit_square",
         "heritage": "search",
-        "courses": "auto_stories",
         "history": "history",
     }
     with ui.element("nav").classes("cb-nav").props('aria-label="주요 메뉴"'):
