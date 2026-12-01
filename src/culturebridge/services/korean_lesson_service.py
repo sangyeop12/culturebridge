@@ -206,15 +206,14 @@ def _korean_lesson(source, level, *, lesson_override=None, cache_only=False):
             if section.category in texts:
                 section.text = texts[section.category]
         lesson.notice = (
-            "AI가 만든 학습용 한국어 풀이 초안입니다. 공식 번역이 아니며 의미 검토가 필요합니다. "
-            "각 항목의 원문 근거와 함께 읽으세요. 원문 전체는 수정하지 않았습니다."
+            "학습용 한국어 풀이입니다. 공식 번역과 구분하며, 원문도 함께 읽을 수 있습니다."
         )
     except errors.APIError as exc:
         if exc.code == 429:
             raise KoreanQuotaError("한국어 풀이 사용량 제한") from None
         lesson.notice += " AI 연결 실패로 기본 도움말을 보여드립니다."
     except Exception:
-        lesson.notice += " 한국어 초안 검사에 실패해 기본 도움말을 보여드립니다."
+        lesson.notice += " 지금은 읽기 도움말을 보여드려요."
     return lesson
 
 

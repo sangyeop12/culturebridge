@@ -8,6 +8,7 @@ def teaching_route(conversation, source, concept, text=""):
         o
         for o in conversation.concepts.get(concept, {}).get("observations", [])
         if o.get("source_id") == source["id"]
+        and o.get("topic_start", 0) == conversation.topic_start
         and not o.get("disputed_by_learner")
         and any(o.get("quote") and o["quote"] in e["quote"] for e in source["excerpts"])
     ][-5:]

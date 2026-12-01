@@ -83,6 +83,7 @@ class LearningDecision(BaseModel):
     query: str = Field(default="", max_length=80)
     source_id: str = Field(default="", max_length=100)
     goal: str = Field(default="", max_length=200)
+    objective: str = Field(default="", max_length=200)
     concept: str = Field(default="", max_length=80)
     question: str = Field(default="", max_length=200)
     reason: str = Field(default="", max_length=300)
@@ -132,6 +133,8 @@ class LearningConversation(BaseModel):
     revision: int
     status: Literal["active", "paused"] = "active"
     goal: str = ""
+    learning_objective: str = Field(default="", max_length=200)
+    objective_origin: Literal["", "ai", "activity"] = ""
     concepts: dict = Field(default_factory=dict)
     plan_history: list[dict] = Field(default_factory=list)
     messages: list[ConversationMessage] = Field(default_factory=list)

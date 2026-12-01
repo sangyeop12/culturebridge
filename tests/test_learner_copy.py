@@ -42,6 +42,8 @@ def test_report_uses_same_complete_categories_as_comparison(saved):
 
     report = learning_report(saved.id)
     assert [row["category"] for row in report["comparison"]] == ["재료"]
+    assert INTERNAL not in str(report["comparison"])
+    assert "학습용 검토 후보" not in str(report["notices"])
 
 
 def test_readings_prepare_only_shared_evidence_and_stop_on_quota(saved, monkeypatch):

@@ -5,6 +5,7 @@ from uuid import uuid4
 from nicegui import ui
 
 from culturebridge.domain.learning import LearningTurn
+from culturebridge.services.learner_text_service import learner_text
 from culturebridge.services.learning_conversation_service import (
     ConversationConflictError,
     ConversationNotFoundError,
@@ -13,6 +14,7 @@ from culturebridge.services.learning_conversation_service import (
     request_learning_stop,
     send_learning_turn,
 )
+from culturebridge.services.learning_goal_service import learning_goal_view
 from culturebridge.services.learning_preferences import get_preferences, present_message
 from culturebridge.services.operation_service import OperationBusyError
 from culturebridge.ui.copy import service_text
@@ -50,7 +52,7 @@ def learning_entry(worker):
 
         with ui.row().classes("cb-thinking items-center gap-2") as starting:
             ui.spinner(size="20px", color="primary")
-            ui.label("생각 중… Gemini 응답을 기다리고 있어요.")
+            ui.label("질문에 맞는 자료와 설명을 준비하고 있어요.")
         starting.set_visibility(False)
 
         async def start():
@@ -129,6 +131,8 @@ def learning_chat(worker, conversation_id=""):
         ui.spinner(size="20px", color="primary")
         status = ui.label().classes("cb-muted")
     thinking.set_visibility(False)
+    feedback = ui.label().classes("cb-muted").props("role=alert aria-live=polite")
+    feedback.set_visibility(False)
     with ui.column().classes("cb-composer-dock w-full gap-2") as composer:
         prompt = (
             ui.textarea(label="이야기 이어가기")
@@ -137,6 +141,7 @@ def learning_chat(worker, conversation_id=""):
         )
         with ui.expansion("말로 질문하기", icon="mic").classes("cb-chat-options"):
             controls = [voice_controls(prompt)]
+    feedback.move(composer, target_index=0)
     pending = None
     busy = False
     send_button = None
@@ -168,7 +173,8 @@ def learning_chat(worker, conversation_id=""):
         ui.run_javascript("window.CultureBridgeVoice?.cancel()")
         for button in controls + quiz_controls:
             button.disable()
-        status.set_text("생각 중… Gemini 응답이 늦으면 자동으로 최대 5회 다시 시도해요.")
+        feedback.set_visibility(False)
+        status.set_text("질문에 맞는 자료와 설명을 준비하고 있어요.")
         thinking.set_visibility(True)
         try:
             state = await worker(send_learning_turn, state.id, pending[1])
@@ -181,13 +187,16 @@ def learning_chat(worker, conversation_id=""):
             state = await worker(get_conversation, state.id)
             pending = None
             render()
-            status.set_text("대화가 바뀌었어요. 최신 내용을 불러왔으니 확인 후 다시 보내주세요.")
+            feedback.set_text("대화가 바뀌었어요. 최신 내용을 확인한 뒤 다시 보내주세요.")
+            feedback.set_visibility(True)
         except (ValueError, OperationBusyError) as exc:
-            status.set_text(error_notice(exc))
+            feedback.set_text(error_notice(exc))
+            feedback.set_visibility(True)
         except Exception:
-            status.set_text(
+            feedback.set_text(
                 "처리 결과를 확인하지 못했어요. 같은 내용으로 다시 보내면 중복을 확인해요."
             )
+            feedback.set_visibility(True)
         finally:
             busy = False
             thinking.set_visibility(False)
@@ -200,8 +209,17 @@ def learning_chat(worker, conversation_id=""):
         preferences = get_preferences()
         transcript.clear()
         with transcript:
-            if state.goal:
-                ui.label("지금 함께 살펴볼 목표: " + state.goal).classes("cb-title text-lg")
+            goal = learning_goal_view(state)
+            with ui.card().classes("cb-card w-full gap-2").props('aria-label="이번 학습 목표"'):
+                ui.label("이번 학습 목표").classes("cb-title text-lg")
+                ui.label(goal["text"] if goal["ready"] else "궁금한 주제를 함께 찾고 있어요.")
+                ui.label(
+                    "대화에 따라 목표를 함께 조정해요."
+                    if goal["origin"] == "ai"
+                    else "지금 살펴보는 자료·활동을 바탕으로 정리한 목표예요."
+                    if goal["ready"]
+                    else "무엇이 궁금한지 이야기하면 구체적인 목표를 정해요."
+                ).classes("cb-muted text-sm")
             if state.learning_plan:
                 labels = {
                     "search": "자료 찾기",
@@ -233,15 +251,19 @@ def learning_chat(worker, conversation_id=""):
                         "font-semibold"
                     )
                     method = message.teaching.get("method")
-                    if message.role == "assistant" and method:
+                    if message.role == "assistant" and method in {
+                        "gemini_grounded_rewrite",
+                        "gemini_failed",
+                        "local_guide",
+                    }:
                         ui.label(
-                            "Gemini 설명 · 공식 원문 근거"
+                            "공식 자료를 바탕으로 풀어 쓴 설명이에요."
                             if method == "gemini_grounded_rewrite"
-                            else "Gemini 설명 실패 · 공식 원문만 표시"
+                            else "공식 원문을 함께 읽어봐요."
                             if method == "gemini_failed"
-                            else "Gemini 초안 검증 실패 · 공식 자료 기본 설명"
+                            else "공식 자료에서 확인한 내용이에요."
                             if message.teaching.get("failure_kind")
-                            else "공식 자료 기본 설명 · Gemini 설명 미사용"
+                            else "공식 자료에서 확인한 내용이에요."
                         ).classes("cb-muted text-xs")
                     ui.label(message_body(message, preferences)).classes("cb-message-body")
                     glossary = explanation_glossary(message)
@@ -456,7 +478,11 @@ def message_body(message, preferences):
             quote = citation.get("quote", "")
             if quote:
                 text = text.replace("\n\n공식 원문: " + quote, "", 1)
-    return text
+    return (
+        learner_text(text, quotes=[c.get("quote", "") for c in message.citations])
+        if message.role == "assistant" and message.kind != "dictionary"
+        else text
+    )
 
 
 def display_notice(text):

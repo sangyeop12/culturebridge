@@ -239,7 +239,7 @@ def _verify_once(left_id, right_id, claim, comparison_id, comparison):
                     ClaimEvidence(
                         heritage_id=field.heritage_id,
                         category=field.category,
-                        fact="저장된 추출 후보: " + field.value,
+                        fact="자료에 나온 설명: " + field.value,
                         source_ids=[field.source_id],
                         evidence_quote=field.evidence_quote,
                         source_url=field.source_url,

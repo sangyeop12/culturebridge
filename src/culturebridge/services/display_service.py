@@ -230,5 +230,5 @@ def learner_status(result, beginner: bool):
     return (
         "공식 자료에서 찾은 설명이에요. 원문과 뜻을 함께 확인해 보세요."
         if beginner
-        else "원문에 연결된 비교 후보입니다. 의미 검토는 별도로 필요합니다."
+        else "공식 자료에서 찾은 설명입니다. 원문과 함께 살펴보세요."
     )

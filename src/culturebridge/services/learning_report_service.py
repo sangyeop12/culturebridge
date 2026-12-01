@@ -11,6 +11,7 @@ from culturebridge.services.display_service import display_name
 from culturebridge.services.evidence_comparison_service import supported_fields
 from culturebridge.services.evidence_reading_service import reading_units
 from culturebridge.services.learner_presentation_service import learning_day, lesson_activity
+from culturebridge.services.learner_text_service import learner_text
 from culturebridge.services.lesson_service import beginner_text
 from culturebridge.services.operation_service import owner_key
 
@@ -30,16 +31,20 @@ def _summary(field):
         summary = beginner_text(field.category, field.evidence_quote)
         if summary.startswith(("원문에 나온 시기는 ", "원문에는 ")):
             return summary
-        return "연대·사건은 서비스에서 원문과 대조하세요. 자동 요약은 보류했습니다."
+        return "어느 시기에 어떤 일이 있었는지 공식 원문과 함께 살펴보세요."
     units = reading_units(field.category, field.evidence_quote)
     return (
         "원문에서 찾은 표현: " + " · ".join(label for _, label in units)
         if units
-        else ("이 항목은 서비스에서 원문과 함께 확인하세요. 지원 표현으로 요약하지 않았습니다.")
+        else "이 특징은 공식 원문과 함께 살펴보세요."
     )
 
 
 def learning_report(record_id, history_id=None):
+    # Share the evidence-based presentation used on screen rather than exporting
+    # historical extraction diagnostics stored in the comparison snapshot.
+    from culturebridge.ui.learner_copy import common_points, comparison_note
+
     # Export is always session-bound, including local/development mode.
     with transaction() as connection:
         owner = connection.execute(
@@ -73,7 +78,10 @@ def learning_report(record_id, history_id=None):
             "score": int(result["score"]),
             "total": int(result["total"]),
             "review_activities": [
-                {"number": item["number"], "activity": item["activity"]}
+                {
+                    "number": item["number"],
+                    "activity": learner_text(item["activity"], quotes=[item.get("quote", "")]),
+                }
                 for item in result.get("review_items", [])
             ],
         }
@@ -94,13 +102,15 @@ def learning_report(record_id, history_id=None):
         "right": display_name(comparison.right.id, comparison.right.name),
         "basis": comparison.basis,
         "verification_status": comparison.verification_status.value,
-        "common_points": comparison.common_points,
+        "common_points": [
+            cleaned for point in common_points(comparison) if (cleaned := learner_text(point))
+        ],
         "comparison": [
             {
                 "category": point.category,
                 "left": _summary(fields.get((comparison.left.id, point.category))),
                 "right": _summary(fields.get((comparison.right.id, point.category))),
-                "analysis": point.explanation,
+                "analysis": comparison_note(comparison, point),
             }
             for point in comparison.differences
             if (comparison.left.id, point.category) in fields
@@ -117,9 +127,10 @@ def learning_report(record_id, history_id=None):
         ],
         "assessment": assessment,
         "activity": lesson_activity(record_id),
-        "notices": comparison.learning_notices
+        "notices": [
+            cleaned for note in comparison.learning_notices if (cleaned := learner_text(note))
+        ]
         + [
-            "저장 당시의 자료를 바탕으로 한 학습용 검토 후보이며 역사적 의미 검증 완료가 아닙니다.",
             "원문 전체·직접 인용·퀴즈 문항 본문·선택지·정답은 내보내기에 포함하지 않습니다.",
             "출처 표시가 재배포 허가를 뜻하지 않습니다. 기관별 이용 조건을 확인하세요.",
             "파일에는 학습 목표·점수 등이 포함될 수 있습니다. 공유 전에 내용을 확인하세요.",

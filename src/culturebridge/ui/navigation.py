@@ -83,11 +83,6 @@ def workspace_navigation(path):
                 ui.link("기록 보관·삭제", "/data-policy")
                 ui.link("홈 화면에 추가하기", "/install")
                 ui.link("박물관 체험 모드", "/kiosk")
-                ui.link(
-                    "UI 참고 · Codex Desktop",
-                    "https://github.com/dfones288/codex-desktop",
-                    new_tab=True,
-                )
             with ui.link(target="/settings").classes("cb-sidebar-settings") as settings:
                 ui.icon("tune", size="19px").props("aria-hidden=true")
                 ui.label("학습 설정")

@@ -4,12 +4,12 @@ from google.genai import types
 
 
 def interactive_retry():
-    """Initial request plus five retries for retryable provider failures."""
+    """Retry one transient failure; a quota limit must return to the caller immediately."""
     return types.HttpRetryOptions(
-        attempts=6,
+        attempts=2,
         initial_delay=0.5,
-        max_delay=2.0,
-        http_status_codes=[429, 500, 502, 503, 504],
+        max_delay=0.5,
+        http_status_codes=[500, 502, 503],
     )
 
 

@@ -22,6 +22,7 @@ from culturebridge.services.conversation_source_policy import (
     url_allowed,
 )
 from culturebridge.services.gemini_options import interactive_retry, interactive_thinking
+from culturebridge.services.learning_goal_service import update_learning_objective
 from culturebridge.services.lesson_service import official_source
 from culturebridge.services.official_service import get_official_document, search_official_heritages
 
@@ -102,6 +103,7 @@ def _model_decision(state):
             if m.kind != "dictionary"
         ],
         "goal": conversation.goal,
+        "learning_objective": conversation.learning_objective,
         "learner_confirmed_intent": state.get("learner_intent", {}),
         "dialogue_inferred_intent": state.get("automatic_intent", {}),
         "automatic_intent_enabled": state.get("automatic_intent_enabled", True),
@@ -264,7 +266,11 @@ def _model_decision(state):
                     "assessment_quote는 빈 문자열로 둔다. "
                     "자기평가·정답 한 번으로 숙달을 확정하지 않는다. "
                     "변경 이유를 남긴다. question은 역사 사실을 주장하지 않는 질문만, "
-                    "goal과 reason은 학습 계획만 기술한다."
+                    "goal과 reason은 학습 계획만 기술한다. "
+                    "objective에는 이번에 배울 대상과 학습자가 할 수 있게 될 행동을 "
+                    "구체적인 한국어 한 문장으로 쓴다. 예: 다보탑과 호류지 탑의 재료를 "
+                    "살펴보고 차이를 설명해요. 대상이 정해지지 않은 탐색 단계는 비워 둔다. "
+                    "활동 순서는 plan에 쓰며, objective에 숙달이나 목표 달성을 단정하지 않는다."
                 ),
             ),
         )
@@ -567,14 +573,11 @@ def plan(state):
         notice = "Gemini 요청이 실패했어요. 이해도는 자동 평가하지 않았어요."
         if getattr(exc, "code", None) == 429:
             rate_limited = True
-            notice = (
-                "Gemini 요청을 최대 5회 다시 시도했지만 요청 한도 오류가 계속됐어요. "
-                "현재 자료와 요청은 남겨 두었어요."
-            )
+            notice = "AI 이용 한도에 도달해 이번 요청을 멈췄어요. 현재 자료와 요청은 남겨 두었어요."
         elif getattr(exc, "code", None) == 503:
-            notice = "Gemini 요청을 최대 5회 다시 시도했지만 서버 오류(503)가 계속됐어요."
+            notice = "설명 서비스가 혼잡해 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요."
         elif getattr(exc, "code", None) in {500, 502, 504} or isinstance(exc, TimeoutError):
-            notice = "Gemini 요청을 최대 5회 다시 시도했지만 응답이 없었어요."
+            notice = "설명을 준비하는 중 연결이 지연됐어요. 잠시 뒤 다시 시도해 주세요."
         state["planner_error"] = {
             "type": type(exc).__name__,
             "code": getattr(exc, "code", None)
@@ -629,6 +632,9 @@ def plan(state):
     assessed = _assessment(state, decision) if used_ai else False
     if decision.plan and used_ai and not planner_failed:
         state["conversation"].learning_plan = list(decision.plan)
+    update_learning_objective(
+        state["conversation"], decision, ai_planned=used_ai and not planner_failed
+    )
     return {
         "decision": decision,
         "steps": state["steps"],
@@ -1006,7 +1012,16 @@ def respond(state):
         from culturebridge.services.personalized_explanation_service import explain
 
         route = teaching_route(conversation, source, concept, state["request"].text)
-        if state.get("used_ai") and not state.get("planner_failed") and decision.activity != "auto":
+        explicit_activity = re.search(
+            "쉽게|모르겠|이해.*안|다시 설명|다른 문제|다른 질문|새 문제",
+            state["request"].text,
+        )
+        if (
+            state.get("used_ai")
+            and not state.get("planner_failed")
+            and decision.activity != "auto"
+            and not explicit_activity
+        ):
             route = {
                 **route,
                 "mode": decision.activity,
@@ -1035,7 +1050,7 @@ def respond(state):
         if partial_failure:
             teaching["partial_failure"] = True
             state["notice"] = (
-                "Gemini 요청 한도로 설명을 생성하지 못했어요. 자료와 요청은 유지했어요."
+                "AI 이용 한도로 설명을 생성하지 못했어요. 자료와 요청은 유지했어요."
                 if rewriting.get("failure_kind") == "provider_rate_limit"
                 else ("Gemini 설명을 생성하지 못했어요. 자료와 요청은 유지했어요.")
             )
@@ -1095,6 +1110,11 @@ def respond(state):
         output = "이 설명을 뒷받침할 공식 근거가 아직 없어요. 궁금한 대상이나 표현을 알려주세요."
     if decision.goal:
         conversation.goal = decision.goal
+    update_learning_objective(
+        conversation,
+        decision,
+        ai_planned=bool(state.get("used_ai")) and not state.get("planner_failed"),
+    )
     if decision.action in {"ask", "references"}:
         searches = [
             o
@@ -1259,6 +1279,7 @@ def run_learning_turn(conversation, request):
             state.tool_observations, state.learning_artifacts, state.learning_plan = [], [], []
             state.active_quiz, state.goal_status = {}, "exploring"
             state.task_contract = {}
+            state.learning_objective, state.objective_origin = "", ""
             if control == "correct":
                 # Retain audit observations; mark disputed rather than silently rewriting history.
                 for concept in state.concepts.values():

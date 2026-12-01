@@ -1,5 +1,7 @@
 """Translate known internal notices without changing the conversational tone or source text."""
 
+from culturebridge.services.learner_text_service import learner_text
+
 SERVICE_NOTICES = {
     "AI 계획을 사용할 수 없어 제한된 안내로 이어가요. 이해도는 자동 평가하지 않아요.": (
         "지금은 맞춤 응답에 연결되지 않아 기본 안내로 이어가요. "
@@ -16,4 +18,4 @@ SERVICE_NOTICES = {
 
 def service_text(text):
     """Only approved system-message substitutions; no generic formality rewriting."""
-    return SERVICE_NOTICES.get(text, text)
+    return learner_text(SERVICE_NOTICES.get(text, text))

@@ -81,7 +81,7 @@ def test_failed_planner_keeps_current_source_goal_and_no_assessment(isolated, mo
     assert "돌" in result.messages[-1].text
     assert result.pending_request == text
     assert calls == [True]
-    assert "요청 한도" in result.notice
+    assert "이용 한도" in result.notice
     assert not result.concepts
     assert result.plan_history[-1]["planner"] == "limited_fallback"
     if "확인 질문" in text:
@@ -260,7 +260,7 @@ def test_rewrite_failure_is_visible_and_preserves_request(isolated, monkeypatch,
     result = send_learning_turn(state.id, LearningTurn(request_id=uuid4(), revision=0, text=text))
     assert "설명을 생성하지 못했어요" in result.notice
     if failure == "provider_rate_limit":
-        assert "요청 한도" in result.notice
+        assert "이용 한도" in result.notice
     assert result.pending_request == text and result.plan_history[-1]["partial_failure"]
     assert result.plan_history[-1]["failure_kind"] == failure
     assert result.messages[-1].teaching["method"] == "gemini_failed" and not result.concepts

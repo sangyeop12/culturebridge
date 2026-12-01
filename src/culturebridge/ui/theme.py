@@ -266,7 +266,8 @@ body {background:var(--cb-paper);font-size:15px;line-height:1.65}
 .cb-sidebar .cb-brand {padding:0 10px;font-size:19px;letter-spacing:-.04em;gap:10px}
 .cb-sidebar .cb-brand .q-icon {color:#315c4f}
 .cb-sidebar .cb-brand-mark {padding:0;background:transparent;border:0;border-radius:0}
-.cb-sidebar .cb-nav {display:flex;flex-direction:column;align-items:stretch;gap:4px}
+.cb-sidebar .cb-nav {display:flex;flex-direction:column;align-items:stretch;gap:4px;
+ order:0;width:100%;margin:0}
 .cb-sidebar .cb-nav a {display:flex;align-items:center;gap:12px;padding:10px 12px;
  min-height:44px;font-size:14px;border-radius:8px;color:#555b54;box-shadow:none;
  justify-content:flex-start;text-align:left;white-space:nowrap}
@@ -323,7 +324,7 @@ body {background:var(--cb-paper);font-size:15px;line-height:1.65}
  border-radius:0!important;padding:16px 0!important}
 .cb-shell .cb-message-user {background:#ecefe8!important;border:0;
  border-radius:16px!important;padding:16px 20px!important}
-.cb-message-body {font-size:15px;line-height:1.9}
+.cb-message-body {font-size:16px;line-height:1.9}
 .cb-composer-dock {position:sticky;bottom:0;z-index:5;background:var(--cb-paper);
  padding:16px 0;box-shadow:0 -12px 18px var(--cb-paper)}
 .cb-composer {border-radius:14px}

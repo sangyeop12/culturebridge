@@ -147,13 +147,14 @@ def test_korean_draft_cache_and_advanced_bypass(monkeypatch):
     korean.korean_lesson(original, cache_only=True)
     assert not calls
     result = korean.korean_lesson(original)
-    assert "풀이 초안" in result.notice
+    assert "학습용 한국어 풀이" in result.notice
+    assert "검토가 필요" not in result.notice
     assert result.original_text == original.content
     korean.korean_lesson(original)
     assert len(calls) == 1
     monkeypatch.setattr(get_settings(), "gemini_enabled", False)
     cached = korean.korean_lesson(original, cache_only=True)
-    assert "풀이 초안" in cached.notice
+    assert "학습용 한국어 풀이" in cached.notice
     assert cached.sections == result.sections
     assert len(calls) == 1
     assert korean.korean_lesson(original, "advanced").original_text == original.content

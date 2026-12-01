@@ -260,7 +260,7 @@ def explain_source(source, level=LearningLevel.BEGINNER):
             LearningLevel.INTERMEDIATE: "중급 · 시대·구조·재료·종교적 배경을 "
             "항목별로 읽고 비교하세요.",
             LearningLevel.ADVANCED: "고급 · 수집된 공식 원문을 수정 없이 읽고 "
-            "대상·사건·해석의 범위를 검토하세요.",
+            "각 문장이 어떤 대상과 사건을 설명하는지 살펴보세요.",
         }[level],
         notice="공식 설명을 학습 수준에 맞춰 나누었어요. 자세한 내용은 원문과 함께 확인해요.",
     )

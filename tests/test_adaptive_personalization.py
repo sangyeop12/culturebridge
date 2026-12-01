@@ -75,6 +75,49 @@ def test_repeating_same_answer_does_not_unlock_deeper_branch():
     assert teaching_route(s, SOURCE, "재료")["mode"] == "explain"
 
 
+def test_previous_topic_observations_do_not_change_current_teaching():
+    s = state(["tentative_support"] * 2)
+    s.topic_start = 2
+    assert teaching_route(s, SOURCE, "재료")["mode"] == "explain"
+    for observation in s.concepts["재료"]["observations"]:
+        observation["topic_start"] = 2
+    assert teaching_route(s, SOURCE, "재료")["mode"] == "deepen"
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [("쉽게 설명해줘", "scaffold"), ("다른 문제를 풀고 싶어", "alternate_question")],
+)
+def test_explicit_activity_is_respected_even_when_model_proposes_deepening(
+    monkeypatch, text, expected
+):
+    from culturebridge.agents.learning import respond
+    from culturebridge.domain.learning import LearningDecision, LearningTurn
+    from culturebridge.services import learning_preferences
+
+    s = state()
+    s.sources = [{**SOURCE, "name": "예시 석탑", "reading_url": "/official"}]
+    monkeypatch.setattr(learning_preferences, "get_preferences", lambda: LearningPreferences())
+    monkeypatch.setattr(
+        personal, "explain", lambda *args, **kwargs: (QUOTE, {"method": "local_guide"})
+    )
+    result = respond(
+        {
+            "conversation": s,
+            "decision": LearningDecision(
+                action="check", source_id=SOURCE["id"], concept="재료", activity="deepen"
+            ),
+            "request": LearningTurn(request_id=uuid4(), revision=0, text=text),
+            "used_ai": True,
+            "deadline": time.monotonic() + 10,
+            "seen": [],
+        }
+    )["conversation"]
+    assert result.messages[-1].teaching["mode"] == expected
+    assert result.checkpoint["source_id"] == SOURCE["id"]
+    assert result.messages[-1].citations[0]["quote"] == QUOTE
+
+
 def test_disputed_observations_do_not_promote_after_reassessment():
     s = state(["tentative_support"] * 2)
     s.concepts["재료"]["status"] = "disputed_by_learner"

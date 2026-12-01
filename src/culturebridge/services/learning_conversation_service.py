@@ -223,6 +223,8 @@ def send_learning_turn(identity, request: LearningTurn):
                 result.status = "paused"
                 result.concepts, result.checkpoint = state.concepts, state.checkpoint
                 result.goal = state.goal
+                result.learning_objective = state.learning_objective
+                result.objective_origin = state.objective_origin
                 result.messages[-1].text = "중단했어요. 원할 때 이어서 학습할 수 있어요."
                 result.messages[-1].citations = []
                 result.messages[-1].suggestions = []

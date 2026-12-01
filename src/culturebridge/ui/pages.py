@@ -56,6 +56,7 @@ from culturebridge.services.learner_presentation_service import (
     owns_comparison,
     save_learning_note,
 )
+from culturebridge.services.learner_text_service import learner_text
 from culturebridge.services.learning_history_service import list_learning_reviews
 from culturebridge.services.lesson_service import beginner_text, explain_source, official_source
 from culturebridge.services.location_service import get_official_location
@@ -136,7 +137,9 @@ def _review_cards(items):
         ui.label(f"{item['number']}번 · {item['question']}").classes("font-semibold")
         ui.label("내 답: " + item["selected"]).classes("cb-muted")
         ui.label("정답: " + item["correct_answer"])
-        ui.label("다시 해보기 · " + item["activity"])
+        activity = learner_text(item["activity"], quotes=[item.get("quote", "")])
+        if activity:
+            ui.label("다시 해보기 · " + activity)
         if item.get("quote"):
             with ui.expansion("이 문항의 원문 근거"):
                 ui.label(item["quote"])
@@ -596,30 +599,34 @@ def _lesson_content(source, level):
                 translate_button.enable()
 
         translate_button = ui.button("한국어 풀이로 읽기", on_click=request_korean).props("outline")
-        ui.label(
-            "AI 풀이 초안은 공식 번역과 구분하며, 사용할 수 없으면 기본 도움말을 유지해요."
-        ).classes("cb-muted")
+        ui.label("한국어 풀이는 학습을 돕는 설명이며, 공식 원문도 함께 읽을 수 있어요.").classes(
+            "cb-muted"
+        )
     with ui.column().classes("w-full gap-3") as translated:
         _render_lesson(lesson, level)
 
 
 def _render_lesson(lesson, level):
-    ui.label(lesson.intro).classes("font-semibold")
-    ui.label(lesson.notice).classes("cb-muted")
+    intro = learner_text(lesson.intro)
+    if intro:
+        ui.label(intro).classes("font-semibold")
+    notice = learner_text(lesson.notice)
+    if notice:
+        ui.label(notice).classes("cb-muted")
     if level is LearningLevel.ADVANCED:
         ui.label(lesson.original_text or "수집된 원문이 없습니다.").classes("cb-reading").style(
             "white-space: pre-wrap; overflow-wrap: anywhere"
         )
         ui.label(
-            "검토할 점: 연대가 건립·재건 중 무엇을 뜻하는지, "
-            "주변 건물과 대상이 구분되는지 확인해 주세요."
+            "처음 세운 시기와 다시 지은 시기를 구분하고, "
+            "각 문장이 어느 건물을 설명하는지 살펴보세요."
         ).classes("cb-muted")
     else:
         for section in lesson.sections:
             ui.label(section.heading).classes("cb-title text-lg")
-            ui.label(section.text).classes("cb-reading").style(
-                "white-space: pre-wrap; overflow-wrap: anywhere"
-            )
+            ui.label(learner_text(section.text, quotes=[section.evidence_quote])).classes(
+                "cb-reading"
+            ).style("white-space: pre-wrap; overflow-wrap: anywhere")
             if section.category == "구조":
                 from culturebridge.services.learning_diagram_service import shape_diagram
 
@@ -1751,7 +1758,9 @@ def comparison_page(
                     ) as message:
                         ui.label("질문: " + question).classes("font-semibold")
                         ui.label(status_text).classes(f"font-bold {status_class}")
-                        ui.label(answer.answer).classes("text-base")
+                        ui.label(
+                            learner_text(answer.answer, quotes=[c.quote for c in answer.citations])
+                        ).classes("text-base")
                         for citation in answer.citations:
                             with ui.expansion("이 문장의 근거"):
                                 ui.label(citation.sentence)
@@ -1773,9 +1782,7 @@ def comparison_page(
             "cb-card cb-details w-full"
         ):
             if result.collected_sources:
-                ui.label(
-                    "이 비교에 사용된 공식 원문과 대조합니다. AI 검토 결과는 확정 판정이 아닙니다."
-                )
+                ui.label("입력한 설명을 이 비교에 사용한 공식 원문과 함께 살펴봐요.")
             ui.label(
                 "확인할 사실을 입력해 주세요. 여러 사실이 섞인 문장은 나누어 살펴봐요."
                 if result.collected_sources
@@ -1844,7 +1851,9 @@ def comparison_page(
                                 "related": "관련 근거",
                             }[entry.relation]
                         ).classes("font-semibold")
-                        ui.label(entry.fact).classes("font-semibold")
+                        ui.label(learner_text(entry.fact, quotes=[entry.evidence_quote])).classes(
+                            "font-semibold"
+                        )
                         if entry.evidence_quote:
                             ui.label("원문 근거: " + entry.evidence_quote).style(
                                 "white-space: pre-wrap"
@@ -2093,7 +2102,11 @@ async def quiz_page(
                         ui.label("모든 문항을 맞혔어요. 배운 내용을 다른 유산과 연결해 보세요.")
                     with ui.expansion("전체 문항 해설과 공식 근거"):
                         for explanation in result.explanations:
-                            ui.label(explanation).classes("text-base")
+                            cleaned = learner_text(
+                                explanation, quotes=[f.evidence_quote for f in result.evidence]
+                            )
+                            if cleaned:
+                                ui.label(cleaned).classes("text-base")
                         if result.evidence:
                             _extracted_field_cards(result.evidence, learning_level)
                     if quiz.comparison_id and not _is_kiosk(mode):
@@ -2226,7 +2239,9 @@ def learning_history_page(page: int = 1, level: str = "all") -> None:
                         _review_cards(items)
                 else:
                     for step in review["result"].get("review_steps", []):
-                        ui.label(step)
+                        cleaned = learner_text(step)
+                        if cleaned:
+                            ui.label(cleaned)
                 if review["score"] == review["total"] and review["total"] > 0:
                     ui.label("모든 문항을 맞혔어요. 원문 근거를 다시 확인해 보세요.")
                 elif not items and not review["result"].get("review_steps"):
@@ -2292,7 +2307,7 @@ def source_catalogue_page():
         }
         usage = {
             "pending": "이용 허용 범위 확인 중",
-            "reviewed": "이용 조건 검토 내역 제공",
+            "reviewed": "이용 조건 안내",
             "restricted": "이용 제한 자료",
         }
         for row in rows:
@@ -2302,7 +2317,11 @@ def source_catalogue_page():
                 ui.label(statuses.get(row["connection_status"], "자료 확인 중"))
                 ui.label(
                     "한국어 이름: "
-                    + ("검토된 명칭" if row["name_status"] == "reviewed" else "학습용 안내명")
+                    + (
+                        "확인된 한국어 이름"
+                        if row["name_status"] == "reviewed"
+                        else "학습용 안내명"
+                    )
                     + " · "
                     + usage[row["usage_status"]]
                 ).classes("cb-muted")
@@ -2435,11 +2454,9 @@ def course_detail_page(course_id: str, level: str = ""):
             for index, activity in enumerate(course["activities"], 1):
                 ui.label(f"{index}. {activity}")
             ui.label("마무리 질문: " + course["reflection"])
-            ui.label(
-                "시작하면 양쪽 원문과 목표 근거를 확인해요. "
-                "자료가 부족하면 비교를 보류해요. 원문 이용 "
-                "조건과 한국어 풀이 검토는 별도로 필요합니다."
-            ).classes("cb-muted")
+            ui.label("두 유산의 설명을 읽고, 모양과 재료 등 비교할 특징을 함께 살펴봐요.").classes(
+                "cb-muted"
+            )
             status = ui.column().classes("w-full").props("role=status aria-live=polite")
 
             async def begin():
@@ -2529,7 +2546,7 @@ def data_policy_page():
         )
         ui.label(
             "대화·관심사·학습 목표·내가 적은 설명·설명 설정·"
-            "이해도 검토 기록·비교 결과·퀴즈 답안·오답 복습을"
+            "대화 학습 기록·비교 결과·퀴즈 답안·오답 복습을"
             " 현재 브라우저에 연결해 저장해요. 계정 로그"
             "인 방식이 아니므로 쿠키를 지우거나 다른 브라"
             "우저를 쓰면 이전 기록에 접근하지 못할 수 있"
