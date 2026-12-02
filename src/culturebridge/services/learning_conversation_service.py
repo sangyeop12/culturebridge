@@ -225,6 +225,23 @@ def send_learning_turn(identity, request: LearningTurn):
                 result.goal = state.goal
                 result.learning_objective = state.learning_objective
                 result.objective_origin = state.objective_origin
+                result.course_progress = state.course_progress
+                result.course_history = state.course_history
+                result.topic_start = max(0, state.topic_start - removed)
+                for field in (
+                    "task_contract",
+                    "sources",
+                    "search_results",
+                    "quiz_review",
+                    "active_quiz",
+                    "learning_plan",
+                    "tool_observations",
+                    "learning_artifacts",
+                    "pending_request",
+                    "goal_status",
+                    "comparison_scope",
+                ):
+                    setattr(result, field, getattr(state, field))
                 result.messages[-1].text = "중단했어요. 원할 때 이어서 학습할 수 있어요."
                 result.messages[-1].citations = []
                 result.messages[-1].suggestions = []

@@ -18,6 +18,7 @@ from culturebridge.domain.models import (
     LearningAmount,
     LearningGoal,
     LearningLevel,
+    VerificationStatus,
 )
 from culturebridge.services.catalog_service import (
     HeritageNotFoundError,
@@ -457,6 +458,18 @@ def _learning_level(value: str) -> LearningLevel:
 
 
 def _extracted_field_cards(fields: list[ExtractedField], level=LearningLevel.BEGINNER) -> None:
+    fields = [
+        field
+        for field in fields
+        if field.value
+        and field.value.strip() not in {"", "근거 부족", "정보 없음", "미확인"}
+        and field.evidence_quote.strip()
+        and field.source_id
+        and field.source_url
+        and field.verification_status is not VerificationStatus.INSUFFICIENT_EVIDENCE
+    ]
+    if not fields:
+        return
     names = {item.id: item.name for item in list_heritages()}
     for field in fields:
         if field.heritage_id not in names:
@@ -470,12 +483,10 @@ def _extracted_field_cards(fields: list[ExtractedField], level=LearningLevel.BEG
                 display_name(field.heritage_id, names.get(field.heritage_id, "선택한 문화유산"))
                 + f" · {field.category}"
             ).classes("cb-title text-xl")
-            if not field.value:
-                ui.label("아직 설명할 자료가 충분하지 않아요.").classes("cb-muted")
             ui.label(
                 beginner_text(field.category, field.evidence_quote)
-                if field.value and level is LearningLevel.BEGINNER
-                else field.value or "공식 설명에서 이 특징을 찾지 못했어요."
+                if level is LearningLevel.BEGINNER
+                else field.value
             )
             if field.date_event:
                 ui.label("연대가 가리키는 사건: " + field.date_event).classes("cb-muted")
@@ -623,10 +634,15 @@ def _render_lesson(lesson, level):
         ).classes("cb-muted")
     else:
         for section in lesson.sections:
+            text = learner_text(section.text, quotes=[section.evidence_quote])
+            if not text.strip() or not section.evidence_quote.strip():
+                continue
+            if section.evidence_quote not in lesson.original_text:
+                continue
             ui.label(section.heading).classes("cb-title text-lg")
-            ui.label(learner_text(section.text, quotes=[section.evidence_quote])).classes(
-                "cb-reading"
-            ).style("white-space: pre-wrap; overflow-wrap: anywhere")
+            ui.label(text).classes("cb-reading").style(
+                "white-space: pre-wrap; overflow-wrap: anywhere"
+            )
             if section.category == "구조":
                 from culturebridge.services.learning_diagram_service import shape_diagram
 
@@ -1621,7 +1637,9 @@ def comparison_page(
                 if result.collected_sources:
                     _collected_source_cards(result.collected_sources, learning_level)
                 if result.extracted_fields:
-                    _extracted_field_cards(result.extracted_fields, learning_level)
+                    from culturebridge.services.evidence_comparison_service import supported_fields
+
+                    _extracted_field_cards(supported_fields(result), learning_level)
 
         learning_steps(1)
         ui.label("두 유산을 나란히 읽고, 어떤 점이 다른지 찾아보세요.").classes("cb-reading")
@@ -2194,6 +2212,27 @@ def learning_history_page(page: int = 1, level: str = "all") -> None:
         ui.link("설명 방식 설정", "/settings")
         with ui.card().classes("cb-card w-full p-5 gap-3").props("id=learning-profile"):
             learning_intent_editor(_io_bound)
+        from culturebridge.services.course_quiz_service import list_course_quiz_results
+
+        course_results = list_course_quiz_results(level)
+        if course_results:
+            ui.label("대화 코스에서 확인한 배움").classes("cb-title text-xl")
+            for course in course_results:
+                with ui.card().classes("cb-card w-full p-5 gap-2"):
+                    ui.label(learner_text(course["title"])).classes("font-semibold")
+                    ui.label(
+                        f"{course['score']}/{course['total']} · "
+                        + learning_day(course["created_at"])
+                    )
+                    if course["reviews"]:
+                        with ui.expansion("틀린 내용 다시 살펴보기"):
+                            for item in course["reviews"]:
+                                ui.label(learner_text(item["question"]))
+                                ui.label(learner_text(item["activity"], quotes=[item["quote"]]))
+                                with ui.expansion("공식 원문 근거"):
+                                    ui.label(item["quote"])
+                                    ui.link("공식 자료 읽기", item["url"], new_tab=True)
+                    ui.link("대화 이어 보기", "/learn?conversation_id=" + course["conversation_id"])
         ui.label("학습 기록과 오답 복습").classes("cb-title text-3xl").props(
             "role=heading aria-level=2"
         )

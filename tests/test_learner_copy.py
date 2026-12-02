@@ -37,6 +37,32 @@ def test_generic_comparison_has_no_missing_category_notice(saved):
     assert "요청한 시대" not in response.text
 
 
+@pytest.mark.parametrize("level", ["beginner", "intermediate", "advanced"])
+def test_missing_evidence_cards_are_hidden_in_saved_details(saved, level):
+    from culturebridge.services.display_service import display_name
+
+    missing = ExtractedField(
+        heritage_id="horyuji", category="종교적 배경", note="없는 항목은 표시하지 않는다."
+    )
+    saved.comparison.level = LearningLevel(level)
+    saved.comparison.extracted_fields.append(missing)
+    with transaction() as connection:
+        connection.execute(
+            "UPDATE comparisons SET content_json=? WHERE id=?",
+            (saved.model_dump_json(), saved.id),
+        )
+    before = get_saved_comparison(saved.id).model_dump_json()
+    with TestClient(app) as client:
+        response = client.get(f"/compare/seokguram/horyuji?saved_id={saved.id}&level={level}")
+    assert response.status_code == 200
+    assert "아직 설명할 자료가 충분하지 않아요" not in response.text
+    assert "공식 설명에서 이 특징을 찾지 못했어요" not in response.text
+    assert "현재 공식 자료에서 이 항목의 직접 근거를 찾지 못했어요" not in response.text
+    assert display_name("horyuji", "호류지") + " · 종교적 배경" not in response.text
+    assert "화강암으로 만든 건물이다." in response.text
+    assert get_saved_comparison(saved.id).model_dump_json() == before
+
+
 def test_report_uses_same_complete_categories_as_comparison(saved):
     from culturebridge.services.learning_report_service import learning_report
 

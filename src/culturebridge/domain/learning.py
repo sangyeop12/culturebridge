@@ -27,9 +27,13 @@ class LearningTurn(BaseModel):
         "correct",
         "read_source",
         "review_question",
+        "course_step",
+        "course_quiz",
     ] = "message"
     source_id: str = Field(default="", max_length=100)
     answers: list[int] = Field(default_factory=list, max_length=5)
+    course_id: str = Field(default="", max_length=80)
+    course_step: int = Field(default=0, ge=0, le=5)
 
     @field_validator("answers")
     @classmethod
@@ -78,6 +82,8 @@ class GeneratedCourse(BaseModel):
 
 
 class LearningDecision(BaseModel):
+    course_step: int = Field(default=0, ge=0, le=5)
+    step_evidence_quote: str = Field(default="", max_length=700)
     course: GeneratedCourse | None = None
     action: Literal[
         "course",
@@ -176,3 +182,5 @@ class LearningConversation(BaseModel):
     learning_artifacts: list[dict] = Field(default_factory=list)
     active_quiz: dict = Field(default_factory=dict)
     task_contract: dict = Field(default_factory=dict)
+    course_progress: dict = Field(default_factory=dict)
+    course_history: list[dict] = Field(default_factory=list, max_length=10)

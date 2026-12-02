@@ -2,19 +2,66 @@
 
 import re
 
+CATEGORY_TOKENS = r"종교적\s*배경|종교|시대|구조|재료"
+CATEGORIES = ("시대", "구조", "재료", "종교적 배경")
+
+
+def _without_speaker(text):
+    return re.sub(
+        r"^(?:(?:혹시|그럼|그러면|이번에는|이번엔|나는|저는|내가|제가|우리는|우리가|난|전)\s+)+",
+        "",
+        text.strip(),
+    ).strip(" '\"‘’“”")
+
+
+def _category_changes(text):
+    included, excluded = set(), set()
+    for match in re.finditer(CATEGORY_TOKENS, text):
+        category = "종교적 배경" if match[0].startswith("종교") else match[0]
+        tail = text[match.end() :]
+        # A shared predicate applies to a list: "시대와 구조는 빼줘".
+        prefix = rf"(?:\s*(?:와|과|및|,|·)\s*(?:{CATEGORY_TOKENS}))*"
+        prefix += r"\s*(?:은|는|을|를|도)?\s*"
+        removal = re.match(
+            prefix + r"(?:빼(?!지\s*(?:마|말))|제외(?!하지\s*(?:마|말))|없이|말고|넣지\s*마)",
+            tail,
+        )
+        (excluded if removal else included).add(category)
+    return included - excluded, excluded
+
+
+def _retire_course(conversation):
+    """Keep the previous course as history, outside the new task's execution state."""
+    if not conversation.course_progress:
+        return
+    conversation.course_history = (
+        conversation.course_history
+        + [{"progress": conversation.course_progress, "contract": conversation.task_contract}]
+    )[-10:]
+    conversation.course_progress = {}
+    # Prevent legacy course recovery and assessments from reviving the previous goal.
+    conversation.topic_start = len(conversation.messages)
+    conversation.checkpoint, conversation.quiz_review, conversation.active_quiz = {}, {}, {}
+    conversation.sources, conversation.search_results = [], []
+    conversation.tool_observations, conversation.learning_artifacts = [], []
+
 
 def update_contract(conversation, text):
     """Capture an explicit comparison anchor before search, not from a model's goal."""
-    if "비교" not in text:
-        return
-    match = re.search(
-        r"^(.{2,70}?)(?:(?:과|와|이랑|랑)\s*|[을를]\s*(?:기준으로|.+?(?:과|와|이랑|랑)))",
-        text.strip(),
-    )
     previous = conversation.task_contract
+    included, excluded = _category_changes(text)
+    if "비교" not in text and not (previous.get("subject") and excluded):
+        return
+    clean = _without_speaker(text)
+    match = re.search(
+        r"^(.{2,70}?)(?:(?:과|와|이랑|랑|하고)\s*|[을를]\s*(?:기준으로|.+?(?:과|와|이랑|랑)))",
+        clean,
+    )
     # A follow-up can change the comparison criterion without renaming its subject.
     followup = not match
     if match and match[1].strip() in {"시대", "구조", "재료", "종교", "종교적 배경"}:
+        followup = True
+    if re.match(rf"^(?:{CATEGORY_TOKENS})(?:은|는|을|를|만|도)\s*", clean):
         followup = True
     if followup:
         if not previous.get("subject"):
@@ -22,6 +69,7 @@ def update_contract(conversation, text):
         subject = previous["subject"]
     else:
         subject = match[1].strip()
+    subject = _without_speaker(subject)
     if subject.replace(" ", "") in {"이유산", "이문화유산", "그유산", "선택한유산"}:
         if conversation.task_contract.get("subject"):
             subject = conversation.task_contract["subject"]
@@ -32,18 +80,16 @@ def update_contract(conversation, text):
     if re.search(r"말고|아닌|제외|대신", subject):
         subject = re.split(r"말고|아닌|대신", subject)[-1].strip()
         if not subject or "제외" in subject:
+            _retire_course(conversation)
             conversation.task_contract = {}
             return
-    categories = []
-    for category in ("시대", "구조", "재료", "종교적 배경"):
-        token = "종교(?:적 배경)?" if category == "종교적 배경" else category
-        if re.search(token, text) and not re.search(
-            token + r"(?:은|는|을|를)?\s*(?:빼고|말고|제외|없이)", text
-        ):
-            categories.append(category)
-    if followup and not categories and not re.search("빼고|말고|제외|없이", text):
-        categories = previous.get("categories", [])
+        subject = _without_speaker(subject)
+    if followup and not included:
+        included = set(previous.get("categories", [])) - excluded
+    categories = [category for category in CATEGORIES if category in included]
     if subject != previous.get("subject") or categories != previous.get("categories"):
+        _retire_course(conversation)
+        conversation.goal = text[:200]
         conversation.learning_objective, conversation.objective_origin = "", ""
         conversation.learning_plan = []
         conversation.goal_status = "exploring"
@@ -92,7 +138,11 @@ def outcome_summary(conversation):
     for concept, record in conversation.concepts.items():
         by_source = {}
         for item in record.get("observations", []):
-            if item.get("topic_start") != conversation.topic_start:
+            if (
+                item.get("course_id") != conversation.course_progress.get("id")
+                if conversation.course_progress
+                else item.get("topic_start") != conversation.topic_start
+            ):
                 continue
             if item.get("disputed_by_learner") or len(item.get("quote", "").strip()) < 10:
                 continue

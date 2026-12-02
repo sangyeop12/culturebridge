@@ -42,6 +42,13 @@ CREATE TABLE IF NOT EXISTS learning_interrupts (
     conversation_id TEXT PRIMARY KEY REFERENCES learning_conversations(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS conversation_course_quizzes (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES learning_conversations(id) ON DELETE CASCADE,
+    owner TEXT NOT NULL, course_id TEXT NOT NULL, title TEXT NOT NULL,
+    items_json TEXT NOT NULL, result_json TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 
 CREATE TABLE IF NOT EXISTS resource_owners (
     kind TEXT NOT NULL, id TEXT NOT NULL, owner TEXT NOT NULL,

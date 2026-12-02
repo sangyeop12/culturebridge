@@ -103,6 +103,49 @@ def test_natural_comparison_keeps_requested_subject(message):
     assert state.task_contract["categories"] == ["시대", "구조"]
 
 
+@pytest.mark.parametrize(
+    "message, subject",
+    [
+        ("나는 다보탑과 도지 오층탑을 재료로 비교하고 싶어", "다보탑"),
+        ("혹시 저는 경복궁과 베르사유 궁전을 비교하고 싶어요", "경복궁"),
+        ("우리는 석굴암하고 호류지를 비교해 볼래", "석굴암"),
+        ("이번에는 ‘무령왕릉’과 해외 무덤을 비교해줘", "무령왕릉"),
+        ("나주 정촌 고분과 다른 무덤을 비교해줘", "나주 정촌 고분"),
+    ],
+)
+def test_speaker_prefix_and_quotes_are_not_part_of_the_heritage(message, subject):
+    state = conversation()
+    update_contract(state, message)
+    assert state.task_contract["subject"] == subject
+
+
+@pytest.mark.parametrize(
+    "followup, expected",
+    [
+        ("시대는 빼줘. 재료만 비교해줘", ["재료"]),
+        ("시대는 빼주세요", ["구조", "재료"]),
+        ("구조도 제외해줘", ["시대", "재료"]),
+        ("시대와 구조는 빼줘", ["재료"]),
+        ("시대와 구조와 재료는 제외해줘", []),
+        ("시대는 빼지 말고 재료와 비교해줘", ["시대", "재료"]),
+    ],
+)
+def test_exclusion_followups_remove_only_the_requested_categories(followup, expected):
+    state = conversation()
+    update_contract(state, "다보탑과 도지 오층탑을 시대와 구조와 재료로 비교해줘")
+    update_contract(state, followup)
+    assert state.task_contract["subject"] == "다보탑"
+    assert state.task_contract["categories"] == expected
+
+
+def test_legacy_speaker_prefix_is_repaired_on_followup():
+    state = conversation()
+    state.task_contract = {"subject": "나는 다보탑", "categories": ["시대", "재료"]}
+    update_contract(state, "시대는 빼줘")
+    assert state.task_contract["subject"] == "다보탑"
+    assert state.task_contract["categories"] == ["재료"]
+
+
 def test_wrong_target_objective_does_not_replace_the_requested_anchor():
     state = conversation()
     update_contract(state, "다보탑과 해외 탑을 재료로 비교해줘")

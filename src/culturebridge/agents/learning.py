@@ -52,6 +52,11 @@ class TurnState(TypedDict, total=False):
     planning_attempts: int
     ai_rate_limited: bool
     planner_error: dict
+    course_feedback: str
+    course_replan: bool
+    course_reviews: int
+    course_evidence: dict
+    course_control: bool
 
 
 def _model_decision(state):
@@ -89,6 +94,7 @@ def _model_decision(state):
             if str(getattr(exc, "code", "")) == "429":
                 # Do not make another model request after this turn already hit a provider limit.
                 raise
+    from culturebridge.services.conversation_course_service import planning_context
     from culturebridge.services.learning_agent_tools import NO_TARGET, planning_tools
 
     enabled_tools, tool_constraints, decision_schema = planning_tools(conversation)
@@ -104,6 +110,8 @@ def _model_decision(state):
         ],
         "goal": conversation.goal,
         "learning_objective": conversation.learning_objective,
+        "current_course": planning_context(conversation),
+        "course_activity_feedback": state.get("course_feedback", ""),
         "learner_confirmed_intent": state.get("learner_intent", {}),
         "dialogue_inferred_intent": state.get("automatic_intent", {}),
         "automatic_intent_enabled": state.get("automatic_intent_enabled", True),
@@ -140,7 +148,9 @@ def _model_decision(state):
         "comparison_scope": conversation.comparison_scope,
         "tool_observations": conversation.tool_observations[-8:],
         "learning_artifacts": conversation.learning_artifacts,
-        "quiz_state": {k: v for k, v in conversation.active_quiz.items() if k != "items"},
+        "quiz_state": {
+            k: v for k, v in conversation.active_quiz.items() if k not in {"items", "feedback"}
+        },
     }
     # Bound input independently of the number of stored observations. Original evidence remains
     # available in the owned record; omitted context is never replaced with an invented summary.
@@ -232,7 +242,20 @@ def _model_decision(state):
                     "확인·복습 중 목표에 맞는 활동을 고른다. 기존 코스 목록에 제한하지 않는다. "
                     "이미 제안한 코스의 활동을 시작하면 새 코스를 만들지 말고 해당 학습 도구를 "
                     "실행한다. 일반 질문에는 course를 비워 둔다. "
-
+                    "current_course의 selected가 1 이상이면 그 단계의 instruction을 해결한다. "
+                    "기존 개요를 반복하지 말고 필요한 건물·기능·사건을 검색하고 읽는다. "
+                    "explain/check/review의 step_evidence_quote는 활동에 직접 답하는 실제 원문 "
+                    "구절을 복사한다. course_activity_feedback이 있으면 "
+                    "검색어·자료를 바꿔 재계획한다. "
+                    "현재 단계가 practised 또는 skipped이면 course_step으로 다음 활동을 선택한다. "
+                    "코스의 활동·퀴즈를 시작하는 요청에서 selected가 0이면 먼저 course_step=1로 "
+                    "활동을 선택한다. 퀴즈는 꼭 두 유산 비교를 거칠 필요가 없다. "
+                    "comparison_id가 없고 코스에서 실제 설명한 원문이 있으면 "
+                    "quiz를 선택할 수 있다. "
+                    "단순 조회·설명·클릭을 학습자의 이해로 간주하지 않는다. "
+                    "코스 활동은 현재 도구로 수행 가능한 공식 텍스트 읽기와 대화 중심으로 만든다. "
+                    "아직 제공되지 않은 배치도·사진 관찰이나 현장 방문을 "
+                    "필수 활동으로 약속하지 않는다. "
                     "목표를 해결할 plan을 search/read/explain/compare/quiz/review 중 필요한 "
                     "단계만 골라 제안하고, 도구 관찰 결과를 보고 순서나 도구를 다시 선택한다. "
                     "도구 결과의 empty/insufficient/error이면 다른 검색어·후보·자료를 선택하거나 "
@@ -254,7 +277,9 @@ def _model_decision(state):
                     "quiz는 learning_artifacts의 목표 근거가 충분한 comparison_id로 실행한다. "
                     "퀴즈 생성 요청에 쓸 비교가 아직 없다면 이 대화의 코스 목표와 활동, 또는 현재 "
                     "질문의 대상을 확인한다. 대상이 분명하면 먼저 공식 자료를 검색해 읽고, "
-                    "비교 자료를 확보한 뒤 quiz를 실행한다. 대상이 모호할 때만 ask로 확인한다. "
+                    "목표가 비교인 경우 비교 자료를 확보한 뒤 quiz를 실행한다. "
+                    "단일 대상 코스는 설명한 원문으로 quiz를 실행한다. "
+                    "대상이 모호할 때만 ask로 확인한다. "
                     "코스와 퀴즈를 함께 요청하면 코스를 먼저 제안하고, 코스의 퀴즈 요청이 오면 "
                     "퀴즈를 준비한다. 코스의 퀴즈 요청에는 새 코스를 제안하지 않는다. "
                     "퀴즈 정답을 대신 선택하지 않고 학습자의 제출을 기다린다. 제출 결과를 보고 "
@@ -311,7 +336,9 @@ def _model_decision(state):
                     system_instruction=(
                         "대화자의 요청에 맞는 한국어 역사 학습 코스를 설계한다. 제목과 목표, "
                         "예상 소요 시간, 순서대로 수행할 활동 3~5개, 마무리 질문을 작성한다. "
-                        "활동마다 대상과 할 일을 적고, 미확인 역사 사실이나 URL을 만들지 않는다."
+                        "활동마다 대상과 할 일을 적고, 미확인 역사 사실이나 URL을 만들지 않는다. "
+                        "공식 텍스트 읽기와 대화로 수행할 수 있는 활동을 만든다. "
+                        "제공되지 않은 배치도·사진 관찰이나 현장 방문을 필수로 넣지 않는다."
                     ),
                 ),
             )
@@ -553,6 +580,7 @@ def _assessment(state, decision):
             "judgment": decision.assessment,
             "revision": conversation.revision,
             "topic_start": conversation.topic_start,
+            **{key: checkpoint[key] for key in ("course_id", "course_step") if key in checkpoint},
             "reason": decision.reason,
             "uncertainty": "AI의 잠정 판단이며 숙달 확정이 아니에요.",
             **(
@@ -570,6 +598,9 @@ def _assessment(state, decision):
         "observations": observations,
     }
     conversation.concepts = dict(list(conversation.concepts.items())[-32:])
+    from culturebridge.services.conversation_course_service import record_understanding
+
+    record_understanding(conversation, checkpoint, decision.assessment)
     conversation.checkpoint = {}
     return True
 
@@ -587,16 +618,28 @@ def plan(state):
         return {
             "decision": LearningDecision(action="ask"),
             "notice": "이번 탐색은 여기서 멈췄어요.",
+            "course_replan": False,
         }
     rate_limited = state.get("ai_rate_limited", False)
     if state.get("planner_failed"):
+        from culturebridge.services.conversation_course_service import current_step
+
         return {
-            "decision": _fallback(state),
+            "decision": LearningDecision(
+                action="ask", question="현재 활동은 잠시 뒤 이어가 주세요."
+            )
+            if current_step(state["conversation"])
+            else _fallback(state),
             "planning_attempts": state.get("planning_attempts", 0) + 1,
+            "course_replan": False,
         }
     from culturebridge.services.learning_subject_service import heritage_subject, overview_requested
 
-    if state["steps"] and overview_requested(state["request"].text):
+    if (
+        state["steps"]
+        and not state["conversation"].course_progress
+        and overview_requested(state["request"].text)
+    ):
         ready = _fallback(state)
         if ready.action == "explain":
             return {"decision": ready}
@@ -607,6 +650,28 @@ def plan(state):
             decision = decision.model_copy(update={"action": "search", "query": subject})
         used_ai, notice = True, state.get("notice", "")
         planner_failed = False
+        from culturebridge.services.conversation_course_service import current_step, select_step
+        from culturebridge.services.course_evidence_service import check_step_evidence
+
+        conversation = state["conversation"]
+        if decision.course_step and conversation.course_progress:
+            step = current_step(conversation)
+            if step is None or step["status"] in {"practised", "skipped"}:
+                select_step(conversation, conversation.course_progress["id"], decision.course_step)
+        if not check_step_evidence(state, decision):
+            attempts = state.get("course_reviews", 0) + 1
+            return {
+                "decision": LearningDecision(
+                    action="ask",
+                    question="이 활동에 맞는 자료를 더 찾아봐야 해요. "
+                    "살펴볼 건물이나 내용을 좁혀볼까요?",
+                ),
+                "course_replan": attempts < 2,
+                "course_reviews": attempts,
+                "course_feedback": state.get("course_feedback", ""),
+                "planning_attempts": state.get("planning_attempts", 0) + 1,
+                "used_ai": True,
+            }
     except Exception as exc:
         decision = _fallback(state)
         used_ai = state.get("used_ai", False)
@@ -665,12 +730,20 @@ def plan(state):
         used_ai
         and not state.get("intent_collected")
         and state["request"].control == "message"
+        and not state.get("course_control")
         and state.get("automatic_intent_enabled", True)
     ):
         from culturebridge.services.automatic_intent_service import stage_signals
 
         stage_signals(state["conversation"], decision.intent_signals, state["request"].text)
     assessed = _assessment(state, decision) if used_ai else False
+    from culturebridge.services.conversation_course_service import current_step
+
+    if current_step(state["conversation"]) and planner_failed and decision.action != "stop":
+        decision = LearningDecision(
+            action="ask",
+            question="현재 활동의 설명을 준비하지 못했어요. 잠시 후 같은 활동을 이어가 주세요.",
+        )
     if decision.plan and used_ai and not planner_failed:
         state["conversation"].learning_plan = list(decision.plan)
     update_learning_objective(
@@ -689,6 +762,8 @@ def plan(state):
         "assessment_checked": state.get("assessment_checked", False),
         "understanding_feedback": state.get("understanding_feedback", {}),
         "ai_rate_limited": rate_limited,
+        "course_replan": False,
+        "course_evidence": state.get("course_evidence", {}),
     }
 
 
@@ -696,6 +771,8 @@ def route(state):
     from culturebridge.services.learning_agent_tools import TOOLS, action_key
 
     decision = state["decision"]
+    if state.get("course_replan"):
+        return "plan"
     key = action_key(decision)
     if (
         decision.action in TOOLS
@@ -917,6 +994,9 @@ def tool(state):
             "error",
             {"message": "도구 실행을 확인하지 못했어요.", "error_type": type(exc).__name__},
         )
+        if getattr(exc, "code", None) == 429:
+            state["ai_rate_limited"], state["planner_failed"] = True, True
+            notice = "AI 이용 한도에 도달해 이번 요청을 멈췄어요."
     observe(
         conversation,
         decision.action,
@@ -931,6 +1011,8 @@ def tool(state):
         "seen": state["seen"] + [key],
         "notice": notice,
         "tool_status": status,
+        "ai_rate_limited": state.get("ai_rate_limited", False),
+        "planner_failed": state.get("planner_failed", False),
     }
     if dictionary is not None:
         output["dictionary_result"] = dictionary
@@ -943,10 +1025,19 @@ def respond(state):
     teaching = {}
     output = decision.question or "어떤 점을 더 알아보고 싶나요?"
     source = next((s for s in conversation.sources if s["id"] == decision.source_id), None)
+    from culturebridge.services.conversation_course_service import (
+        current_step,
+        install_course,
+        record_explanation,
+    )
+
     if decision.action == "course":
         course = decision.course
+        install_course(conversation, course, decision.level)
         level = {"beginner": "초급", "intermediate": "중급", "advanced": "고급"}[decision.level]
-        decision = decision.model_copy(update={"objective": course.objective})
+        decision = decision.model_copy(
+            update={"objective": course.objective, "goal": course.objective}
+        )
         activities = "\n".join(f"{i}. {step}" for i, step in enumerate(course.activities, 1))
         output = (
             f"{course.title} · {level} · 약 {course.minutes}분\n\n학습 목표: {course.objective}"
@@ -1046,7 +1137,10 @@ def respond(state):
             source["excerpts"][0],
         )
         concept, quote = excerpt["concept"], excerpt["quote"]
-        if concept == "개요" and source["id"].startswith("khs:"):
+        course_evidence = state.get("course_evidence", {})
+        if current_step(conversation) and course_evidence.get("source_id") == source["id"]:
+            quote = course_evidence["quote"]
+        if concept == "개요" and source["id"].startswith("khs:") and not current_step(conversation):
             from culturebridge.services.learning_subject_service import overview_excerpt
 
             target = source["name"].split()[-1]
@@ -1107,7 +1201,7 @@ def respond(state):
                 else ("Gemini 설명을 생성하지 못했어요. 자료와 요청은 유지했어요.")
             )
         output = explanation + "\n\n공식 원문: " + quote
-        if concept == "개요":
+        if concept == "개요" and not current_step(conversation):
             output = source["name"] + "에 대해 살펴볼게요.\n\n" + output
             output += "\n\n이제 다른 유산과 비교하며 공통점과 차이점을 찾아볼 수 있어요."
         citations = [
@@ -1125,7 +1219,7 @@ def respond(state):
             suggestions.append(
                 {"label": "다른 나라 유산과 비교하기", "url": source["comparison_url"]}
             )
-        if decision.action == "check" or route["mode"] != "explain":
+        if decision.action == "check" or route["mode"] != "explain" or current_step(conversation):
             question = (
                 decision.question
                 if route["mode"] == "explain" and decision.question
@@ -1138,6 +1232,12 @@ def respond(state):
                 "source_id": source["id"],
                 "quote": quote,
             }
+            if current_step(conversation) and course_evidence and not partial_failure:
+                conversation.checkpoint.update(
+                    course_id=conversation.course_progress["id"],
+                    course_step=conversation.course_progress["selected"],
+                )
+                record_explanation(conversation, source["id"], quote, checked=True)
             review_item = next(
                 (
                     item
@@ -1290,8 +1390,24 @@ def run_learning_turn(conversation, request):
     from culturebridge.services.learning_intent_service import get_learning_intent
 
     state = conversation.model_copy(deep=True)
+    from culturebridge.services.conversation_course_service import course_snapshot, select_step
+
+    state.course_progress = course_snapshot(state)
     state._pending_intent_signals = []
     control = request.control
+    course_control = control in {"course_step", "course_quiz"}
+    if control in {"course_step", "course_quiz"}:
+        if control == "course_step":
+            text = select_step(state, request.course_id, request.course_step)
+        else:
+            if state.status == "paused" or request.course_id != state.course_progress.get("id"):
+                raise ValueError("현재 코스에서 퀴즈를 선택해 주세요.")
+            text = (
+                f"현재 코스 ‘{state.course_progress['course']['title']}’의 목표에 맞는 "
+                f"퀴즈를 준비해 주세요. 목표: {state.course_progress['course']['objective']}"
+            )
+        request = request.model_copy(update={"control": "message", "text": text})
+        control = "message"
     if control == "change_topic":
         state.comparison_scope = "overseas"
     if control in {"message", "change_topic"}:
@@ -1321,6 +1437,11 @@ def run_learning_turn(conversation, request):
         if control in {"change_topic", "correct", "skip"}:
             state.checkpoint = {}
             state.pending_request = ""
+        if control == "skip":
+            from culturebridge.services.conversation_course_service import current_step
+
+            if current_step(state):
+                current_step(state)["status"] = "skipped"
         if control == "skip" and state.active_quiz and not state.active_quiz.get("submitted"):
             state.active_quiz = {}
         if control in {"change_topic", "correct"}:
@@ -1332,6 +1453,7 @@ def run_learning_turn(conversation, request):
             state.active_quiz, state.goal_status = {}, "exploring"
             state.task_contract = {}
             state.learning_objective, state.objective_origin = "", ""
+            state.course_progress = {}
             if control == "correct":
                 # Retain audit observations; mark disputed rather than silently rewriting history.
                 for concept in state.concepts.values():
@@ -1355,7 +1477,7 @@ def run_learning_turn(conversation, request):
             return state
     if control == "message" and (not state.pending_request or not _is_continuation(request.text)):
         state.pending_request = request.text
-    if control == "message":
+    if control == "message" and not course_control:
         from culturebridge.services.learning_outcome_service import update_contract
 
         update_contract(state, request.text)
@@ -1388,6 +1510,7 @@ def run_learning_turn(conversation, request):
         "learner_intent": intent.planning_context(),
         "automatic_intent": get_automatic_intent() if intent.infer_from_dialogue else {},
         "automatic_intent_enabled": intent.infer_from_dialogue,
+        "course_control": course_control,
     }
     if control == "read_source":
         initial["decision"] = LearningDecision(action="read", source_id=request.source_id)

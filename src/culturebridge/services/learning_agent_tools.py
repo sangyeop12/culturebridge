@@ -20,7 +20,7 @@ TOOLS = {
     "define": "표준국어대사전 뜻 조회(query)",
     "discover": "알려진 유산의 비교 후보 찾기(source_id,goal,comparison_scope)",
     "compare": "알려진 두 유산 근거 비교(source_id,target_id,goal_mode,level); 퀴즈는 별도 선택",
-    "quiz": "이 대화의 비교 저장본으로 확인 퀴즈 준비(comparison_id); 학습자 답을 기다림",
+    "quiz": "비교 저장본 또는 현재 코스에서 설명한 원문으로 퀴즈 준비; 학습자 답을 기다림",
     "review_quiz": "이 대화에서 채점한 오답의 근거 불러오기(review_number); 다음 설명은 다시 계획",
 }
 NO_TARGET = "__none__"
@@ -54,7 +54,10 @@ def planning_tools(conversation):
         "read": bool(known),
         "discover": bool(individuals) and anchor_ready,
         "compare": len(individuals) >= 2 and anchor_ready,
-        "quiz": bool(comparisons)
+        "quiz": (
+            bool(comparisons)
+            or any(s.get("evidence") for s in conversation.course_progress.get("steps", []))
+        )
         and not (conversation.active_quiz and not conversation.active_quiz.get("submitted")),
         "review_quiz": bool(conversation.active_quiz.get("history_id")),
     }.items():
@@ -77,6 +80,10 @@ def planning_tools(conversation):
         source_id=(Literal[tuple([NO_TARGET] + list(known))], NO_TARGET),
         target_id=(Literal[tuple([NO_TARGET] + individuals)], NO_TARGET),
         comparison_id=(Literal[tuple([NO_TARGET] + comparisons)], NO_TARGET),
+        course_step=(
+            Literal[tuple(range(len(conversation.course_progress.get("steps", [])) + 1))],
+            0,
+        ),
     )
     constraints = {
         "readable_ids": list(known),
@@ -311,6 +318,15 @@ def run_tool(conversation, decision, deadline):
     if decision.action == "quiz":
         from culturebridge.services.quiz_service import generate_quiz
 
+        if (
+            not decision.comparison_id
+            and conversation.course_progress
+            and not conversation.task_contract.get("subject")
+        ):
+            from culturebridge.services.course_quiz_service import prepare_course_quiz
+
+            return prepare_course_quiz(conversation, deadline)
+
         artifact = next(
             (
                 a
@@ -361,6 +377,11 @@ def run_tool(conversation, decision, deadline):
         from culturebridge.database import transaction
         from culturebridge.services.conversation_review_service import owned_review, seed_review
 
+        if conversation.active_quiz.get("kind") == "course":
+            from culturebridge.services.course_quiz_service import review_course_quiz
+
+            return review_course_quiz(conversation, decision.review_number)
+
         history_id = conversation.active_quiz.get("history_id")
         if not history_id:
             return "blocked", {"message": "이 대화에서 제출한 퀴즈 기록이 필요해요."}
@@ -405,6 +426,12 @@ def submit_quiz(conversation, answers):
     quiz = conversation.active_quiz
     if not quiz or quiz.get("submitted") or len(answers) != len(quiz["items"]):
         raise ValueError("현재 대화의 퀴즈 모든 문항에 답해 주세요.")
+    if quiz.get("kind") == "course":
+        from culturebridge.services.course_quiz_service import grade_course_quiz
+
+        result = grade_course_quiz(conversation, answers)
+        conversation.goal_status = "reviewing" if result["reviews"] else "practising"
+        return
     require_owned("quiz", quiz["id"])
     result = grade_quiz(quiz["id"], answers)
     quiz.update(
